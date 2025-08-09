@@ -183,3 +183,95 @@ impl_code_type_for_compound!(SequenceCodeType, "List<{}>", "Sequence{}");
 
 impl_renderable_for_compound!(OptionalCodeType, "{}?", "FfiConverterOptional{}");
 impl_renderable_for_compound!(SequenceCodeType, "FfiConverterSequence{}");
+
+#[derive(Debug)]
+pub struct MapCodeType {
+    self_type: Type,
+    key: Type,
+    value: Type,
+}
+
+impl MapCodeType {
+    pub fn new(self_type: Type, key: Type, value: Type) -> Self {
+        Self {
+            self_type,
+            key,
+            value,
+        }
+    }
+}
+
+impl CodeType for MapCodeType {
+    fn type_label(&self) -> String {
+        let k = DartCodeOracle::find(&self.key).type_label();
+        let v = DartCodeOracle::find(&self.value).type_label();
+        format!("Map<{}, {}>", k, v)
+    }
+    fn canonical_name(&self) -> String {
+        let k = DartCodeOracle::find(&self.key).canonical_name();
+        let v = DartCodeOracle::find(&self.value).canonical_name();
+        format!("Map{}{}", k, v)
+    }
+}
+
+impl Renderable for MapCodeType {
+    fn render_type_helper(&self, type_helper: &dyn TypeHelperRenderer) -> dart::Tokens {
+        type_helper.include_once_check(&self.ffi_converter_name(), &self.self_type);
+        let key_codetype = DartCodeOracle::find(&self.key);
+        let value_codetype = DartCodeOracle::find(&self.value);
+
+        type_helper.include_once_check(&key_codetype.canonical_name(), &self.key);
+        type_helper.include_once_check(&value_codetype.canonical_name(), &self.value);
+
+        let cl_name = &self.canonical_name();
+        let key_converter = &key_codetype.ffi_converter_name();
+        let value_converter = &value_codetype.ffi_converter_name();
+
+        quote! {
+            class $cl_name {
+                static Map lift(RustBuffer buf) {
+                    return $cl_name.read(buf.asUint8List()).value;
+                }
+
+                static LiftRetVal<Map> read(Uint8List buf) {
+                    Map res = {};
+                    final length = buf.buffer.asByteData(buf.offsetInBytes).getInt32(0);
+                    int offset = buf.offsetInBytes + 4;
+                    for (var i = 0; i < length; i++) {
+                        final k = $key_converter.read(Uint8List.view(buf.buffer, offset));
+                        offset += k.bytesRead;
+                        final v = $value_converter.read(Uint8List.view(buf.buffer, offset));
+                        offset += v.bytesRead;
+                        res[k.value] = v.value;
+                    }
+                    return LiftRetVal(res, offset - buf.offsetInBytes);
+                }
+
+                static int write(Map value, Uint8List buf) {
+                    buf.buffer.asByteData(buf.offsetInBytes).setInt32(0, value.length);
+                    int offset = buf.offsetInBytes + 4;
+                    value.forEach((k, v) {
+                        offset += $key_converter.write(k, Uint8List.view(buf.buffer, offset));
+                        offset += $value_converter.write(v, Uint8List.view(buf.buffer, offset));
+                    });
+                    return offset - buf.offsetInBytes;
+                }
+
+                static int allocationSize(Map value) {
+                    int total = 4;
+                    value.forEach((k, v) {
+                        total += $key_converter.allocationSize(k);
+                        total += $value_converter.allocationSize(v);
+                    });
+                    return total;
+                }
+
+                static RustBuffer lower(Map value) {
+                    final buf = Uint8List(allocationSize(value));
+                    write(value, buf);
+                    return toRustBuffer(buf);
+                }
+            }
+        }
+    }
+}
