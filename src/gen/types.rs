@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::{cell::RefCell, collections::HashMap};
 
 use genco::prelude::*;
+use heck::ToLowerCamelCase;
 use uniffi_bindgen::interface::AsType;
 use uniffi_bindgen::{interface::Type, ComponentInterface};
 
@@ -59,6 +60,54 @@ impl TypeHelperRenderer for TypeHelpersRenderer<'_> {
 
     fn get_record(&self, name: &str) -> Option<&uniffi_bindgen::interface::Record> {
         self.ci.get_record_definition(name)
+    }
+
+    /// Generate error handlers for all types that can be used as errors
+    fn generate_dynamic_error_handlers(&self) -> dart::Tokens {
+        let mut error_handlers = quote!();
+
+        // Generate error handlers for all objects that implement Exception
+        for obj in self.ci.object_definitions() {
+            if self.ci.is_name_used_as_error(obj.name()) {
+                let cls_name = DartCodeOracle::class_name(obj.name());
+                let error_handler_name = format!("{}ErrorHandler", cls_name);
+                let instance_name = cls_name.to_lower_camel_case();
+
+                error_handlers.append(quote! {
+                    class $(&error_handler_name) extends UniffiRustCallStatusErrorHandler {
+                        @override
+                        Exception lift(RustBuffer errorBuf) {
+                            return Exception($cls_name.read(errorBuf.asUint8List()).value);
+                        }
+                    }
+
+                    final $(&error_handler_name) $(instance_name)ErrorHandler = $(&error_handler_name)();
+                });
+            }
+        }
+
+        // Generate error handlers for all enums that implement Exception
+        for enm in self.ci.enum_definitions() {
+            if self.ci.is_name_used_as_error(enm.name()) {
+                let dart_cls_name = DartCodeOracle::class_name(enm.name());
+                let error_handler_name = format!("{}ErrorHandler", dart_cls_name);
+                let instance_name = dart_cls_name.to_lower_camel_case();
+                let ffi_converter_name = format!("FfiConverter{}", dart_cls_name);
+
+                error_handlers.append(quote! {
+                    class $(&error_handler_name) extends UniffiRustCallStatusErrorHandler {
+                        @override
+                        Exception lift(RustBuffer errorBuf) {
+                            return Exception($(&ffi_converter_name).lift(errorBuf));
+                        }
+                    }
+
+                    final $(&error_handler_name) $(instance_name)ErrorHandler = $(&error_handler_name)();
+                });
+            }
+        }
+
+        error_handlers
     }
 }
 
@@ -118,7 +167,122 @@ impl Renderer<(FunctionDefinition, dart::Tokens)> for TypeHelpersRenderer<'_> {
         // Let's include the string converter
         self.include_once_check(&Type::String.as_codetype().canonical_name(), &Type::String);
         let helpers_definitions = quote! {
+
+            class FfiConverterDouble64 {
+
+                static double lift(double value) => value;
+
+                static LiftRetVal<double> read(Uint8List buf) {
+                  return LiftRetVal(buf.buffer.asByteData(buf.offsetInBytes).getFloat64(0), 8);
+                }
+
+                static double lower(double value) => value;
+
+                static int allocationSize([double value = 0]) {
+                  return 8;
+                }
+
+                static int write(double value, Uint8List buf) {
+                  buf.buffer.asByteData(buf.offsetInBytes).setFloat64(0, value);
+                  return FfiConverterDouble64.allocationSize();
+                }
+
+            }
+
+            class FfiConverterUint32 {
+                static int lift(int value) => value;
+                static int lower(int value) => value;
+                static LiftRetVal<int> read(Uint8List buf) {
+                  final end = buf.buffer.asByteData(buf.offsetInBytes).getInt32(0) + 4;
+                  final result =
+                      buf.buffer.asByteData().getUint32(buf.offsetInBytes, Endian.little);
+                  return LiftRetVal(result, end);
+                }
+
+                static int write(int value, Uint8List buf) {
+                  buf.buffer.asByteData(buf.offsetInBytes).setInt32(0, value);
+                  int offset = buf.offsetInBytes + 4;
+                  offset +=
+                      FfiConverterInt32.write(value, Uint8List.view(buf.buffer, offset));
+                  return offset - buf.offsetInBytes;
+                }
+
+                static int allocationSize(int value) => 4;
+            }
+
+            class FfiConverterInt32 {
+                static int lift(int value) => value;
+                static int lower(int value) => value;
+                static LiftRetVal<int> read(Uint8List buf) {
+                  final end = buf.buffer.asByteData(buf.offsetInBytes).getInt32(0) + 4;
+                  final result =
+                      buf.buffer.asByteData().getInt32(buf.offsetInBytes, Endian.little);
+                  return LiftRetVal(result, end);
+                }
+
+                static int write(int value, Uint8List buf) {
+                  buf.buffer.asByteData(buf.offsetInBytes).setInt32(0, value);
+                  int offset = buf.offsetInBytes + 4;
+                  offset +=
+                      FfiConverterInt32.write(value, Uint8List.view(buf.buffer, offset));
+                  return offset - buf.offsetInBytes;
+                }
+
+                static int allocationSize(int value) => 4;
+            }
+
+
+            class FfiConverterBool {
+
+                static bool lift( int value) {
+                    return value == 1;
+                }
+                static int lower( bool value) {
+                    return value ? 1 :0;
+                }
+                static LiftRetVal<bool> read( Uint8List buf) {
+                    return LiftRetVal(FfiConverterBool.lift(buf.first), 1);
+                }
+                static RustBuffer lowerIntoRustBuffer( bool value) {
+                    return toRustBuffer(Uint8List.fromList([FfiConverterBool.lower(value)]));
+                }
+                static int allocationSize([bool value = false]) => 1;
+
+                static int write( bool value, Uint8List buf) {
+                    buf.setAll(0, [value ? 1 : 0]);
+                    return allocationSize();
+                }
+            }
+
+            class FfiConverterUint8List {
+                static Uint8List lift(RustBuffer value) => value.asUint8List();
+                static RustBuffer lower(Uint8List value) => toRustBuffer(value);
+                static LiftRetVal<Uint8List> read(Uint8List buf) {
+                  final end = buf.buffer.asByteData(buf.offsetInBytes).getInt32(0) + 4;
+                  final length =
+                      buf.buffer.asByteData().getUint32(buf.offsetInBytes, Endian.little);
+                  final result = Uint8List.view(buf.buffer, buf.offsetInBytes + 4, length);
+                  return LiftRetVal(result, end);
+                }
+
+                static int write(Uint8List value, Uint8List buf) {
+                  buf.buffer.asByteData(buf.offsetInBytes).setInt32(0, value.length);
+                  int offset = buf.offsetInBytes + 4;
+                  for (var i = 0; i < value.length; i++) {
+                    offset +=
+                        FfiConverterInt32.write(value[i], Uint8List.view(buf.buffer, offset));
+                  }
+                  return offset - buf.offsetInBytes;
+                }
+
+                static int allocationSize(Uint8List value) => 4 + value.length;
+            }
+
+            // Generate converters for other types
             $(for (_, ty) in self.get_include_names().iter() => $(ty.as_renderable().render_type_helper(self)) )
+
+            // Dynamic error handlers for all types that can be used as errors
+            $(self.generate_dynamic_error_handlers())
         };
 
         let types_helper_code = quote! {
@@ -226,9 +390,30 @@ impl Renderer<(FunctionDefinition, dart::Tokens)> for TypeHelpersRenderer<'_> {
                 @override
                 Exception lift(RustBuffer errorBuf) {
                 errorBuf.free();
-                return UniffiInternalError.panicked("Unexpected CALL_ERROR");
+                return Exception(UniffiInternalError.panicked("Unexpected CALL_ERROR"));
                 }
             }
+
+            // Common error handlers for standard error types
+            class ParseExceptionErrorHandler extends UniffiRustCallStatusErrorHandler {
+                @override
+                Exception lift(RustBuffer errorBuf) {
+                    final message = FfiConverterString.lift(errorBuf);
+                    return FormatException(message);
+                }
+            }
+
+            class MatrixExceptionErrorHandler extends UniffiRustCallStatusErrorHandler {
+                @override
+                Exception lift(RustBuffer errorBuf) {
+                    final message = FfiConverterString.lift(errorBuf);
+                    return FormatException("Matrix error: $message");
+                }
+            }
+
+            // Global instances of common error handlers
+            final parseExceptionErrorHandler = ParseExceptionErrorHandler();
+            final matrixExceptionErrorHandler = MatrixExceptionErrorHandler();
 
             abstract class UniffiRustCallStatusErrorHandler {
                 Exception lift(RustBuffer errorBuf);
@@ -460,7 +645,10 @@ pub fn generate_type(ty: &Type) -> dart::Tokens {
         Type::Boolean => quote!(bool),
         Type::Optional { inner_type } => quote!($(generate_type(inner_type))?),
         Type::Sequence { inner_type } => quote!(List<$(generate_type(inner_type))>),
-        Type::Map { key_type, value_type } => quote!(Map<$(generate_type(key_type)), $(generate_type(value_type))>),
+        Type::Map {
+            key_type,
+            value_type,
+        } => quote!(Map<$(generate_type(key_type)), $(generate_type(value_type))>),
         Type::Enum { name, .. } => quote!($(DartCodeOracle::class_name(name))),
         Type::Duration => quote!(Duration),
         Type::Record { name, .. } => quote!($name),

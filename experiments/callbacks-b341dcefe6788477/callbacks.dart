@@ -430,7 +430,7 @@ class NullRustCallStatusErrorHandler extends UniffiRustCallStatusErrorHandler {
   @override
   Exception lift(RustBuffer errorBuf) {
     errorBuf.free();
-    return UniffiInternalError.panicked("Unexpected CALL_ERROR");
+    return Exception(UniffiInternalError.panicked("Unexpected CALL_ERROR"));
   }
 }
 

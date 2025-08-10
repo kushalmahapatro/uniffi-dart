@@ -124,9 +124,24 @@ pub fn generate_object(obj: &Object, type_helper: &dyn TypeHelperRenderer) -> da
             quote!(null)
         };
 
-        let dart_params = quote!($(for arg in constructor.arguments() =>
-            $(DartCodeOracle::dart_type_label(Some(&arg.as_type()))) $(DartCodeOracle::var_name(arg.name())),
-        ));
+        // Generate named parameters; mark as required if not Optional
+        let param_tokens: Vec<dart::Tokens> = constructor
+            .arguments()
+            .iter()
+            .map(|arg| {
+                let arg_type = DartCodeOracle::dart_type_label(Some(&arg.as_type()));
+                let arg_name = DartCodeOracle::var_name(arg.name());
+                match arg.as_type() {
+                    uniffi_bindgen::interface::Type::Optional { .. } => {
+                        quote!($arg_type $arg_name,)
+                    }
+                    _ => {
+                        quote!(required $arg_type $arg_name,)
+                    }
+                }
+            })
+            .collect();
+        let dart_params = quote!({ $(for p in &param_tokens => $p) });
 
         let ffi_call_args = quote!($(for arg in constructor.arguments() =>
             $(DartCodeOracle::type_lower_fn(&arg.as_type(), quote!($(DartCodeOracle::var_name(arg.name()))))),)
@@ -139,7 +154,7 @@ pub fn generate_object(obj: &Object, type_helper: &dyn TypeHelperRenderer) -> da
 
         quote! {
             // Public constructor
-            $dart_constructor_decl($dart_params) : _ptr = rustCall((status) =>
+            $dart_constructor_decl$dart_params : _ptr = rustCall((status) =>
                 $lib_instance.$ffi_func_name(
                     $ffi_call_args status
                 ),
@@ -152,24 +167,6 @@ pub fn generate_object(obj: &Object, type_helper: &dyn TypeHelperRenderer) -> da
 
     // For interface objects that are used as error types, generate error handlers
     let is_error_interface = type_helper.get_ci().is_name_used_as_error(obj.name());
-
-    let error_handler_class = if is_error_interface {
-        // Generate error handlers for specific error interfaces
-        let error_handler_name = format!("{cls_name}ErrorHandler");
-        let instance_name = cls_name.to_lower_camel_case();
-        quote! {
-            class $(&error_handler_name) extends UniffiRustCallStatusErrorHandler {
-                @override
-                Exception lift(RustBuffer errorBuf) {
-                    return $(cls_name).read(errorBuf.asUint8List()).value;
-                }
-            }
-
-            final $(&error_handler_name) $(instance_name)ErrorHandler = $(&error_handler_name)();
-        }
-    } else {
-        quote!()
-    };
 
     let implements_exception = if is_error_interface {
         quote!( implements Exception)
@@ -246,8 +243,6 @@ pub fn generate_object(obj: &Object, type_helper: &dyn TypeHelperRenderer) -> da
 
             $(for mt in &obj.methods() => $(generate_method(mt, type_helper)))
         }
-
-        $error_handler_class
 
         $(stream_glue)
     }

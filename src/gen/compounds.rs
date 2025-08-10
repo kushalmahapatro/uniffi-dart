@@ -137,13 +137,13 @@ macro_rules! impl_renderable_for_compound {
                     quote! {
                         class $cl_name {
 
-                            static $type_label lift( RustBuffer buf) {
+                            static $type_label lift(RustBuffer buf) {
                                 return $cl_name.read(buf.asUint8List()).value;
                             }
 
-                            static LiftRetVal<$type_label> read( Uint8List buf) {
+                            static LiftRetVal<$type_label> read(Uint8List buf) {
                                 $type_label res = [];
-                                final length = buf.buffer.asByteData(buf.offsetInBytes).getInt32(0);
+                                final length = buf.buffer.asByteData().getInt32(buf.offsetInBytes, Endian.little);
                                 int offset = buf.offsetInBytes + 4;
                                 for (var i = 0; i < length; i++) {
                                     final ret = $inner_cl_converter_name.read(Uint8List.view(buf.buffer, offset));
@@ -153,8 +153,8 @@ macro_rules! impl_renderable_for_compound {
                                 return LiftRetVal(res, offset - buf.offsetInBytes);
                             }
 
-                            static int write( $type_label value, Uint8List buf) {
-                                buf.buffer.asByteData(buf.offsetInBytes).setInt32(0, value.length);
+                            static int write($type_label value, Uint8List buf) {
+                                buf.buffer.asByteData().setInt32(buf.offsetInBytes, value.length, Endian.little);
                                 int offset = buf.offsetInBytes + 4;
                                 for (var i = 0; i < value.length; i++) {
                                     offset += $inner_cl_converter_name.write(value[i], Uint8List.view(buf.buffer, offset));
@@ -162,7 +162,11 @@ macro_rules! impl_renderable_for_compound {
                                 return offset - buf.offsetInBytes;
                             }
                             static int allocationSize($type_label value) {
-                                return value.map((l) => $inner_cl_converter_name.allocationSize(l)).fold(0, (a, b) => a + b) + 4;
+                                int total = 4;
+                                for (var item in value) {
+                                    total += $inner_cl_converter_name.allocationSize(item);
+                                }
+                                return total;
                             }
 
                             static RustBuffer lower( $type_label value) {
@@ -223,7 +227,7 @@ impl Renderable for MapCodeType {
         type_helper.include_once_check(&key_codetype.canonical_name(), &self.key);
         type_helper.include_once_check(&value_codetype.canonical_name(), &self.value);
 
-        let cl_name = &self.canonical_name();
+        let cl_name = &self.ffi_converter_name();
         let key_converter = &key_codetype.ffi_converter_name();
         let value_converter = &value_codetype.ffi_converter_name();
 
@@ -235,7 +239,7 @@ impl Renderable for MapCodeType {
 
                 static LiftRetVal<Map> read(Uint8List buf) {
                     Map res = {};
-                    final length = buf.buffer.asByteData(buf.offsetInBytes).getInt32(0);
+                    final length = buf.buffer.asByteData().getInt32(buf.offsetInBytes, Endian.little);
                     int offset = buf.offsetInBytes + 4;
                     for (var i = 0; i < length; i++) {
                         final k = $key_converter.read(Uint8List.view(buf.buffer, offset));
@@ -248,7 +252,7 @@ impl Renderable for MapCodeType {
                 }
 
                 static int write(Map value, Uint8List buf) {
-                    buf.buffer.asByteData(buf.offsetInBytes).setInt32(0, value.length);
+                    buf.buffer.asByteData().setInt32(buf.offsetInBytes, value.length, Endian.little);
                     int offset = buf.offsetInBytes + 4;
                     value.forEach((k, v) {
                         offset += $key_converter.write(k, Uint8List.view(buf.buffer, offset));

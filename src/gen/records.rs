@@ -4,7 +4,7 @@ use super::types::generate_type;
 use crate::gen::CodeType;
 use genco::prelude::*;
 use uniffi_bindgen::backend::Literal;
-use uniffi_bindgen::interface::{AsType, Record};
+use uniffi_bindgen::interface::{AsType, Record, Type};
 
 #[derive(Debug)]
 pub struct RecordCodeType {
@@ -52,19 +52,44 @@ pub fn generate_record(obj: &Record, type_helper: &dyn TypeHelperRenderer) -> da
     for f in obj.fields() {
         type_helper.include_once_check(&f.as_codetype().canonical_name(), &f.as_type());
     }
-    quote! {
-        class $cls_name {
-            $(for f in obj.fields() => final $(generate_type(&f.as_type())) $(DartCodeOracle::var_name(f.name()));)
+    // Build constructor - use named parameters only if there are fields
+    let constructor_params = if obj.fields().is_empty() {
+        quote!()
+    } else {
+        let named_ctor_params: Vec<dart::Tokens> = obj
+            .fields()
+            .iter()
+            .map(|f| {
+                let fname = DartCodeOracle::var_name(f.name());
+                match f.as_type() {
+                    Type::Optional { .. } => quote!(this.$(fname),),
+                    _ => quote!(required this.$(fname),),
+                }
+            })
+            .collect();
+        quote!({ $(for p in &named_ctor_params => $p ) })
+    };
 
-            $(cls_name)($(for f in obj.fields() => this.$(DartCodeOracle::var_name(f.name())), ));
-        }
+    quote! {
+            class $cls_name {
+                $(for f in obj.fields() => final $(generate_type(&f.as_type())) $(DartCodeOracle::var_name(f.name()));)
+
+                $(cls_name)($constructor_params);
+            }
 
         class $ffi_conv_name {
-            static $cls_name lift( RustBuffer buf) {
+            static $cls_name lift(RustBuffer buf) {
                 return $ffi_conv_name.read(buf.asUint8List()).value;
             }
 
-            static LiftRetVal<$cls_name> read( Uint8List buf) {
+            static RustBuffer lower($cls_name value) {
+                final total_length = $(for f in obj.fields() => $(f.as_type().as_codetype().ffi_converter_name()).allocationSize(value.$(DartCodeOracle::var_name(f.name()))) + ) 0;
+                final buf = Uint8List(total_length);
+                write(value, buf);
+                return toRustBuffer(buf);
+            }
+
+            static LiftRetVal<$cls_name> read(Uint8List buf) {
                 int new_offset = buf.offsetInBytes;
 
                 $(for f in obj.fields() =>
@@ -73,18 +98,11 @@ pub fn generate_record(obj: &Record, type_helper: &dyn TypeHelperRenderer) -> da
                     new_offset += $(DartCodeOracle::var_name(f.name()))_lifted.bytesRead;
                 )
                 return LiftRetVal($(cls_name)(
-                    $(for f in obj.fields() => $(DartCodeOracle::var_name(f.name())),)
+                    $(for f in obj.fields() => $(DartCodeOracle::var_name(f.name())): $(DartCodeOracle::var_name(f.name())),)
                 ), new_offset - buf.offsetInBytes);
             }
 
-            static RustBuffer lower( $cls_name value) {
-                final total_length = $(for f in obj.fields() => $(f.as_type().as_codetype().ffi_converter_name()).allocationSize(value.$(DartCodeOracle::var_name(f.name()))) + ) 0;
-                final buf = Uint8List(total_length);
-                write(value, buf);
-                return toRustBuffer(buf);
-            }
-
-            static int write( $cls_name value, Uint8List buf) {
+            static int write($cls_name value, Uint8List buf) {
                 int new_offset = buf.offsetInBytes;
 
                 $(for f in obj.fields() =>

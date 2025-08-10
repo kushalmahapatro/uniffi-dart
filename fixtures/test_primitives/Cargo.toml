@@ -1,0 +1,11 @@
+[package]
+name = "test_primitives"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+uniffi = "0.25"
+
+[build-dependencies]
+uniffi-dart = { path = "../..", features = ["build"] }
+camino = "1.1"

@@ -273,8 +273,9 @@ pub fn generate_callback_functions(
                 }
             }
 
-            final Pointer<NativeFunction<$ffi_method_type>> $(callback_method_name)Pointer =
-                Pointer.fromFunction<$ffi_method_type>($callback_method_name);
+            // Use NativeCallable listener so callbacks are safe across isolates/threads
+            final NativeCallable<$ffi_method_type> $(callback_method_name)NativeCallable =
+                NativeCallable<$ffi_method_type>.listener($callback_method_name);
         }
     }).collect();
 
@@ -320,7 +321,7 @@ pub fn generate_callback_interface_vtable_init_function(
 
             $(&vtable_static_instance_name) = calloc<$vtable_name>();
             $(for m in methods {
-                $(&vtable_static_instance_name).ref.$(DartCodeOracle::fn_name(m.name())) = $(DartCodeOracle::fn_name(callback_name))$(DartCodeOracle::class_name(m.name()))Pointer;
+                $(&vtable_static_instance_name).ref.$(DartCodeOracle::fn_name(m.name())) = $(DartCodeOracle::fn_name(callback_name))$(DartCodeOracle::class_name(m.name()))NativeCallable.nativeFunction;
             })
             $(&vtable_static_instance_name).ref.uniffiFree = $(format!("{}FreePointer", DartCodeOracle::fn_name(callback_name)));
 

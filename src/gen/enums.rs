@@ -1,7 +1,5 @@
 use crate::gen::CodeType;
 use genco::prelude::*;
-use heck::ToLowerCamelCase;
-use uniffi_bindgen::backend::Literal;
 use uniffi_bindgen::interface::{AsType, Enum, Field, Type};
 
 use super::oracle::{AsCodeType, DartCodeOracle};
@@ -27,8 +25,8 @@ impl CodeType for EnumCodeType {
         self.id.to_string()
     }
 
-    fn literal(&self, literal: &Literal) -> String {
-        if let Literal::Enum(v, _) = literal {
+    fn literal(&self, literal: &uniffi_bindgen::backend::Literal) -> String {
+        if let uniffi_bindgen::backend::Literal::Enum(v, _) = literal {
             format!(
                 "{}{}",
                 self.type_label(),
@@ -69,11 +67,15 @@ pub fn generate_enum(obj: &Enum, type_helper: &dyn TypeHelperRenderer) -> dart::
 
             class $ffi_converter_name {
                 static $dart_cls_name lift( RustBuffer buffer) {
-                    final index = buffer.asUint8List().buffer.asByteData().getInt32(0);
+                    return $ffi_converter_name.read(buffer.asUint8List()).value;
+                }
+
+                static LiftRetVal<$dart_cls_name> read( Uint8List buf) {
+                    final index = buf.buffer.asByteData(buf.offsetInBytes).getInt32(0);
                     switch(index) {
                         $(for (index, variant) in obj.variants().iter().enumerate() =>
                         case $(index + 1):
-                            return $dart_cls_name.$(DartCodeOracle::enum_variant_name(variant.name()));
+                            return LiftRetVal($dart_cls_name.$(DartCodeOracle::enum_variant_name(variant.name())), 4);
                         )
                         default:
                             throw UniffiInternalError(UniffiInternalError.unexpectedEnumCase, "Unable to determine enum variant");
@@ -82,6 +84,15 @@ pub fn generate_enum(obj: &Enum, type_helper: &dyn TypeHelperRenderer) -> dart::
 
                 static RustBuffer lower( $dart_cls_name input) {
                     return toRustBuffer(createUint8ListFromInt(input.index + 1));
+                }
+
+                static int allocationSize($dart_cls_name value) {
+                    return 4; // Flat enums are always 4 bytes (int32)
+                }
+
+                static int write( $dart_cls_name value, Uint8List buf) {
+                    buf.buffer.asByteData(buf.offsetInBytes).setInt32(0, value.index + 1);
+                    return 4; // Flat enums are always 4 bytes
                 }
             }
         }
@@ -281,24 +292,6 @@ pub fn generate_enum(obj: &Enum, type_helper: &dyn TypeHelperRenderer) -> dart::
             quote!()
         };
 
-        // For error enums, also generate an error handler
-        let error_handler_class = if is_error_enum {
-            let error_handler_name = format!("{dart_cls_name}ErrorHandler");
-            let instance_name = dart_cls_name.to_lower_camel_case();
-            quote! {
-                class $(&error_handler_name) extends UniffiRustCallStatusErrorHandler {
-                    @override
-                    Exception lift(RustBuffer errorBuf) {
-                        return $ffi_converter_name.lift(errorBuf);
-                    }
-                }
-
-                final $(&error_handler_name) $(instance_name)ErrorHandler = $(&error_handler_name)();
-            }
-        } else {
-            quote!()
-        };
-
         quote! {
             abstract class $dart_cls_name $implements_exception {
                 RustBuffer lower();
@@ -337,8 +330,6 @@ pub fn generate_enum(obj: &Enum, type_helper: &dyn TypeHelperRenderer) -> dart::
             }
 
             $(variants)
-
-            $error_handler_class
         }
     }
 }

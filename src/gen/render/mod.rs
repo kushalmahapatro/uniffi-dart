@@ -16,6 +16,9 @@ pub trait TypeHelperRenderer {
     fn get_object(&self, name: &str) -> Option<&Object>;
     fn get_enum(&self, name: &str) -> Option<&Enum>;
     fn get_record(&self, name: &str) -> Option<&Record>;
+
+    /// Generate error handlers for all types that can be used as errors
+    fn generate_dynamic_error_handlers(&self) -> dart::Tokens;
 }
 
 pub trait Renderable {
@@ -94,7 +97,10 @@ impl<T: AsType> AsRenderable for T {
                 self.as_type(),
                 *inner_type,
             )),
-            Type::Map { key_type, value_type } => Box::new(compounds::MapCodeType::new(
+            Type::Map {
+                key_type,
+                value_type,
+            } => Box::new(compounds::MapCodeType::new(
                 self.as_type(),
                 *key_type,
                 *value_type,

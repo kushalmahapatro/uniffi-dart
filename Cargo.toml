@@ -32,15 +32,13 @@ required-features = ["binary"]
 anyhow = "1"
 paste = "1"
 heck = "0.5"
-uniffi = { workspace = true, features = [
-    "build", "tokio"
-] }
+uniffi = { workspace = true, features = ["build", "tokio"] }
 uniffi_dart_macro = { path = "./uniffi_dart_macro" }
 uniffi_bindgen = { workspace = true }
 camino = "1"
 serde = "1"
 toml = "0.5.1"
-genco = "0.17.5"
+genco = "0.18.0"
 proc-macro2 = "1.0.66"
 
 # feature specific stuff
@@ -60,15 +58,17 @@ stringcase = "0.4.0"
 members = [
     ".",
     "uniffi_dart_macro",
-    
+
     # Working fixtures - only include fixtures that actually work
     "fixtures/arithmetic",
-    "fixtures/bytes_types", 
+    "fixtures/bytes_types",
     "fixtures/duration_type_test",
+    "fixtures/error_types",
     "fixtures/hello_world",
     "fixtures/metadata",
     "fixtures/simple-iface",
     "fixtures/streams_ext",
+
     #"fixtures/*",
 ]
 
